@@ -3,6 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import {
   Avalon,
   GameError,
+  MAX_SPECTATORS,
   NAME_MAX_LENGTH,
   SevenSins,
   getGame,
@@ -37,6 +38,7 @@ export interface Connection {
 
 interface Member {
   id: PlayerId;
+  /** 观战席上的人没有座位号，记为 -1 */
   seatIndex: number;
   /** 机器人没有身份键 */
   identity: string | null;
@@ -52,8 +54,11 @@ interface Member {
 interface Room {
   code: string;
   game: GameDefinition;
+  /** 座位上没有真人可以接手时为空串 */
   hostId: PlayerId;
   members: Member[];
+  /** 观战席：不参与对局，只收公开视角的快照 */
+  spectators: Member[];
   status: RoomStatus;
   options: unknown;
   targetPlayers: number | null;
@@ -118,12 +123,16 @@ export class RoomManager {
     return id;
   }
 
-  private find(conn: Connection): { room: Room; member: Member } | null {
+  /** 这条连接所在的房间，以及它在里面是入座的玩家还是观战的人 */
+  private find(conn: Connection): { room: Room; member: Member; watching: boolean } | null {
     if (!conn.identity) return null;
     const code = this.seats.get(conn.identity);
     const room = code ? this.rooms.get(code) : undefined;
-    const member = room?.members.find((m) => m.identity === conn.identity);
-    return room && member ? { room, member } : null;
+    if (!room) return null;
+    const member = room.members.find((m) => m.identity === conn.identity);
+    if (member) return { room, member, watching: false };
+    const watcher = room.spectators.find((m) => m.identity === conn.identity);
+    return watcher ? { room, member: watcher, watching: true } : null;
   }
 
   handle(conn: Connection, msg: ClientMessage) {
@@ -170,12 +179,16 @@ export class RoomManager {
       case 'create_room':
         return this.createRoom(conn, conn.account?.displayName ?? msg.name, msg.gameId, msg.options);
       case 'join_room':
-        return this.joinRoom(conn, msg.code, conn.account?.displayName ?? msg.name);
+        return this.joinRoom(conn, msg.code, conn.account?.displayName ?? msg.name, msg.spectate === true);
     }
 
     const seat = this.find(conn);
     if (!seat || seat.member.connection !== conn) throw new GameError('你不在任何房间里');
-    const { room, member } = seat;
+    const { room, member, watching } = seat;
+    // 观战席上只能离开或入座，其余请求一律不受理
+    if (watching && msg.type !== 'leave_room' && msg.type !== 'choose_seat') {
+      throw new GameError(msg.type === 'spectate' ? '你已经在观战席了' : '观战中不能操作，回到大厅入座后再来');
+    }
     const hostOnly = () => {
       if (room.hostId !== member.id) throw new GameError('只有房主可以这样做');
     };
@@ -194,7 +207,30 @@ export class RoomManager {
         }
         const occupant = room.members.find((candidate) => candidate.seatIndex === msg.seatIndex);
         if (occupant && occupant !== member) throw new GameError('这个座位已经有人了');
+        if (watching) {
+          room.spectators = room.spectators.filter((m) => m !== member);
+          room.members.push(member);
+        }
         member.seatIndex = msg.seatIndex;
+        this.fillVacantHost(room);
+        return this.broadcast(room);
+      }
+      case 'spectate': {
+        lobbyOnly();
+        const self = msg.playerId === undefined || msg.playerId === member.id;
+        if (!self) hostOnly();
+        const target = self ? member : room.members.find((m) => m.id === msg.playerId);
+        if (!target) throw new GameError('找不到这位玩家');
+        if (target.isBot) throw new GameError('机器人不坐观战席，可以直接移除');
+        if (room.spectators.length >= MAX_SPECTATORS) throw new GameError(`观战席已满（最多 ${MAX_SPECTATORS} 人）`);
+        if (target.id === room.hostId && !room.members.some((m) => m !== target && !m.isBot && m.connection)) {
+          throw new GameError('座位上还没有其他在线玩家能接手房主，暂时不能去观战');
+        }
+        room.members = room.members.filter((m) => m !== target);
+        target.seatIndex = -1;
+        room.spectators.push(target);
+        this.passHostIfNeeded(room);
+        if (!self) target.connection?.send({ type: 'notice', message: '房主把你请到了观战席，有空位时可以再入座' });
         return this.broadcast(room);
       }
       case 'set_options': {
@@ -265,8 +301,10 @@ export class RoomManager {
       }
       case 'kick': {
         hostOnly();
-        lobbyOnly();
-        const target = room.members.find((m) => m.id === msg.playerId);
+        const seated = room.members.find((m) => m.id === msg.playerId);
+        // 对局中不能把座位上的人请走；观战席上的人不影响牌局，随时可以
+        if (seated) lobbyOnly();
+        const target = seated ?? room.spectators.find((m) => m.id === msg.playerId);
         if (!target || target.id === member.id) throw new GameError('找不到这位玩家');
         this.remove(room, target, '你被房主请出了房间');
         return this.broadcast(room);
@@ -354,6 +392,7 @@ export class RoomManager {
       game,
       hostId: id,
       members: [{ id, seatIndex: 0, identity: conn.identity, name, isBot: false, connection: conn, dropTimer: null }],
+      spectators: [],
       status: 'lobby',
       options,
       targetPlayers: config?.defaultCount ?? null,
@@ -369,36 +408,53 @@ export class RoomManager {
     this.broadcast(room);
   }
 
-  private joinRoom(conn: Connection, rawCode: unknown, rawName: unknown) {
+  private joinRoom(conn: Connection, rawCode: unknown, rawName: unknown, spectate = false) {
     const code = typeof rawCode === 'string' ? rawCode.trim() : '';
     const room = this.rooms.get(code);
     if (!room) throw new GameError(`没有找到房间 ${code || ''}，检查一下房间号`.replace('  ', ' '));
 
-    const already = room.members.find((m) => m.identity === conn.identity);
+    const seated = room.members.find((m) => m.identity === conn.identity);
+    const already = seated ?? room.spectators.find((m) => m.identity === conn.identity);
     if (already) {
       const elsewhere = this.find(conn);
       if (elsewhere && elsewhere.room !== room) this.leave(elsewhere.room, elsewhere.member);
-      if (typeof rawName === 'string' && rawName.trim() && room.status === 'lobby') already.name = cleanName(rawName);
+      // 对局中座位上的名字不改，免得记录对不上人；观战席上的名字不进记录
+      if (typeof rawName === 'string' && rawName.trim() && (!seated || room.status === 'lobby')) already.name = cleanName(rawName);
       return this.attach(room, already, conn);
     }
     const name = cleanName(rawName);
-    if (room.status !== 'lobby') throw new GameError('这个房间的对局已经开始，等下一局再加入');
-    if (room.members.length >= (room.targetPlayers ?? room.game.maxPlayers)) throw new GameError('房间已满');
+    const started = room.status !== 'lobby';
+    const full = room.members.length >= (room.targetPlayers ?? room.game.maxPlayers);
+    const watching = spectate || started || full;
+    if (watching && room.spectators.length >= MAX_SPECTATORS) {
+      throw new GameError(spectate ? `观战席已满（最多 ${MAX_SPECTATORS} 人）`
+        : started ? '这个房间的对局已经开始，观战席也坐满了，等下一局再来'
+          : '座位和观战席都坐满了');
+    }
 
     const elsewhere = this.find(conn);
     if (elsewhere) this.leave(elsewhere.room, elsewhere.member);
-    room.members.push({
+    const member: Member = {
       id: this.publicId(conn.identity!),
-      seatIndex: this.firstFreeSeat(room),
+      seatIndex: watching ? -1 : this.firstFreeSeat(room),
       identity: conn.identity,
       name,
       isBot: false,
       connection: conn,
       dropTimer: null,
-    });
+    };
+    (watching ? room.spectators : room.members).push(member);
     this.seats.set(conn.identity!, room.code);
+    this.fillVacantHost(room);
     this.touch(room);
     this.broadcast(room);
+    // 没点「观战」却被安排到观战席的，说明一下原因
+    if (watching && !spectate) {
+      conn.send({
+        type: 'notice',
+        message: started ? '对局已经开始，先在观战席看这一局；回到大厅后可以入座' : '座位满了，先在观战席等一等；有空位时点一下就能入座',
+      });
+    }
   }
 
   private attach(room: Room, member: Member, conn: Connection) {
@@ -411,6 +467,7 @@ export class RoomManager {
     if (member.identity) this.seats.set(member.identity, room.code);
     if (member.dropTimer) clearTimeout(member.dropTimer);
     member.dropTimer = null;
+    this.fillVacantHost(room);
     this.touch(room);
     this.broadcast(room);
   }
@@ -422,8 +479,9 @@ export class RoomManager {
   private adopt(fromKey: string, toKey: string) {
     let moved = false;
     for (const room of this.rooms.values()) {
-      const guest = room.members.find((m) => m.identity === fromKey);
-      if (!guest || room.members.some((m) => m.identity === toKey)) continue;
+      const everyone = [...room.members, ...room.spectators];
+      const guest = everyone.find((m) => m.identity === fromKey);
+      if (!guest || everyone.some((m) => m.identity === toKey)) continue;
       guest.identity = toKey;
       // 还挂着的旧连接来自同一个浏览器，跟着换身份，之后断开时才能正常让出座位
       if (guest.connection?.identity === fromKey) guest.connection.identity = toKey;
@@ -432,15 +490,16 @@ export class RoomManager {
     if (!moved) return;
     const code = this.seats.get(fromKey);
     this.seats.delete(fromKey);
-    if (code && !this.seats.has(toKey) && this.rooms.get(code)?.members.some((m) => m.identity === toKey)) {
-      this.seats.set(toKey, code);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (room && !this.seats.has(toKey) && [...room.members, ...room.spectators].some((m) => m.identity === toKey)) {
+      this.seats.set(toKey, room.code);
     }
     // 账号第一次入座前沿用游客的公开 id，同桌看到的还是同一个人
     const guestId = this.publicIds.get(fromKey);
     if (guestId && !this.publicIds.has(toKey)) this.publicIds.set(toKey, guestId);
   }
 
-  /** 这个身份还占着座位的房间，进行中的对局排在前面 */
+  /** 这个身份还占着座位的房间，进行中的对局排在前面。观战席不算座位。 */
   seatsOf(identity: string): SeatSummary[] {
     const order: Record<RoomStatus, number> = { playing: 0, ended: 1, lobby: 2 };
     return [...this.rooms.values()]
@@ -453,8 +512,9 @@ export class RoomManager {
   renameAccount(user: AccountUser) {
     const identity = `u:${user.id}`;
     for (const room of this.rooms.values()) {
-      const member = room.members.find((m) => m.identity === identity);
-      if (!member || room.status !== 'lobby' || member.name === user.displayName) continue;
+      const seated = room.members.find((m) => m.identity === identity);
+      const member = seated ?? room.spectators.find((m) => m.identity === identity);
+      if (!member || (seated && room.status !== 'lobby') || member.name === user.displayName) continue;
       member.name = user.displayName;
       this.broadcast(room);
     }
@@ -480,12 +540,15 @@ export class RoomManager {
   disconnect(conn: Connection) {
     const seat = this.find(conn);
     if (!seat || seat.member.connection !== conn) return;
-    const { room, member } = seat;
+    const { room, member, watching } = seat;
     this.cancelPolish(member);
     member.connection = null;
-    if (room.status === 'lobby') {
+    // 观战席不牵涉牌局，掉线后不论对局进行到哪一步都按大厅的规矩让位
+    if (watching || room.status === 'lobby') {
       member.dropTimer = setTimeout(() => {
-        if (member.connection || room.status !== 'lobby') return;
+        member.dropTimer = null;
+        // 到点时再看一次：这段时间里可能被房主请到了观战席
+        if (member.connection || (room.status !== 'lobby' && !room.spectators.includes(member))) return;
         this.remove(room, member, null);
         this.broadcast(room);
       }, LOBBY_DROP_MS);
@@ -498,7 +561,7 @@ export class RoomManager {
   private leave(room: Room, member: Member) {
     const conn = member.connection;
     this.cancelPolish(member);
-    if (room.status === 'lobby') {
+    if (room.status === 'lobby' || room.spectators.includes(member)) {
       this.remove(room, member, null);
     } else {
       // 对局中离开只是离线，座位保留，凭房间号可以回来
@@ -514,7 +577,9 @@ export class RoomManager {
   private remove(room: Room, member: Member, reason: string | null) {
     this.cancelPolish(member);
     room.members = room.members.filter((m) => m !== member);
+    room.spectators = room.spectators.filter((m) => m !== member);
     if (member.dropTimer) clearTimeout(member.dropTimer);
+    member.dropTimer = null;
     if (member.identity && this.seats.get(member.identity) === room.code) this.seats.delete(member.identity);
     if (reason !== null) member.connection?.send({ type: 'left', reason });
     member.connection = null;
@@ -527,25 +592,35 @@ export class RoomManager {
     if (host?.connection) return;
     const next = room.members.find((m) => !m.isBot && m.connection);
     if (next) room.hostId = next.id;
+    // 房主已经不在座位上、也没人能接手：先空着，下一位入座的真人接手
+    else if (!host) room.hostId = '';
+  }
+
+  /**
+   * 房主离开或去了观战席、座位上又没人能接手时，房主是空着的：下一位入座的在线真人接手。
+   * 房主只是暂时掉线（还占着座位）不算空缺，不会被新来的人顶掉。
+   */
+  private fillVacantHost(room: Room) {
+    if (!room.members.some((m) => m.id === room.hostId)) this.passHostIfNeeded(room);
   }
 
   /** 没有真人在线的房间，过一段时间后回收 */
   private touch(room: Room) {
-    const anyoneOnline = room.members.some((m) => m.connection);
+    const anyoneOnline = room.members.some((m) => m.connection) || room.spectators.some((m) => m.connection);
     if (anyoneOnline) {
       if (room.emptyTimer) clearTimeout(room.emptyTimer);
       room.emptyTimer = null;
       return;
     }
     if (room.emptyTimer) return;
-    const humans = room.members.filter((m) => !m.isBot).length;
+    const humans = room.members.filter((m) => !m.isBot).length + room.spectators.length;
     room.emptyTimer = setTimeout(() => this.destroy(room), humans === 0 ? 0 : EMPTY_ROOM_MS);
   }
 
   private destroy(room: Room) {
     if (room.status === 'playing' && room.record) this.recorder.gameEnded(room.record, 'abandoned');
     this.clearBotTimers(room);
-    for (const m of room.members) {
+    for (const m of [...room.members, ...room.spectators]) {
       if (m.dropTimer) clearTimeout(m.dropTimer);
       if (m.identity && this.seats.get(m.identity) === room.code) this.seats.delete(m.identity);
     }
@@ -833,18 +908,21 @@ export class RoomManager {
   }
 
   private snapshot(room: Room, viewer: Member): RoomSnapshot {
+    // 观战的人只拿公开视角：任何一位玩家的暗牌、身份都不在里面
+    const viewpoint = room.spectators.includes(viewer) ? null : viewer.id;
     return {
       code: room.code,
       gameId: room.game.id,
       hostId: room.hostId,
       players: this.playerViews(room),
+      spectators: room.spectators.map((m) => ({ id: m.id, name: m.name, connected: m.connection !== null })),
       status: room.status,
       options: room.options,
       targetPlayers: room.targetPlayers,
       startBlocker: room.status === 'lobby' ? this.startBlocker(room) : null,
       gameSeq: room.gameSeq,
       serverTime: Date.now(),
-      view: room.state === null ? null : room.game.view(room.state, viewer.id),
+      view: room.state === null ? null : room.game.view(room.state, viewpoint),
       you: viewer.id,
       ...(room.game.id === Avalon.avalon.id && room.status === 'lobby' && viewer.id === room.hostId ? {
         avalonModels: {
@@ -858,7 +936,7 @@ export class RoomManager {
 
   private broadcast(room: Room) {
     if (!this.rooms.has(room.code)) return;
-    for (const m of room.members) {
+    for (const m of [...room.members, ...room.spectators]) {
       m.connection?.send({ type: 'room', room: this.snapshot(room, m) });
     }
   }
@@ -869,7 +947,7 @@ export class RoomManager {
     let onlineMembers = 0;
     for (const room of this.rooms.values()) {
       if (room.status === 'playing') playing++;
-      for (const m of room.members) {
+      for (const m of [...room.members, ...room.spectators]) {
         if (m.isBot || !m.connection) continue;
         online++;
         if (m.identity?.startsWith('u:')) onlineMembers++;

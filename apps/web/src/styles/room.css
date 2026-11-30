@@ -179,29 +179,137 @@
   border: 1px dashed rgba(184, 158, 114, 0.35);
   color: var(--vellum-dim);
 }
-.seat-kick {
+/* 房主管理座位：别人的座位是一个按钮，点开就地弹出菜单 */
+.manage-anchor {
+  position: relative;
+}
+.seat-manageable {
+  cursor: pointer;
+}
+.seat-manageable .seat-avatar {
+  transition: border-color 0.2s, box-shadow 0.2s, filter 0.3s;
+}
+.seat-manageable:is(:hover, :focus-visible, [aria-expanded='true']) .seat-avatar {
+  border-color: var(--gilt-bright);
+  box-shadow: inset 0 0 0 3px rgba(5, 8, 26, 0.72), 0 0 0 3px rgba(214, 196, 155, 0.2), 0 5px 14px rgba(0, 0, 0, 0.42);
+}
+.seat-manageable[aria-expanded='true'] .seat-name {
+  border-color: var(--gilt-bright);
+}
+/* 打开菜单的那个座位要压在相邻座位上面 */
+.round-table .round-table-seat:has(.manage-menu) {
+  z-index: 9;
+}
+/* 菜单可能伸出圆桌的边框，整张桌子要压在下面的观战席上；观战席自己的菜单同理 */
+.lobby-table:has(.manage-menu) {
+  z-index: 4;
+}
+.bench:has(.manage-menu) {
+  z-index: 5;
+}
+.manage-menu {
   position: absolute;
-  top: -8px;
-  right: calc(50% - var(--crest) * 0.5 - 14px);
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--lead);
-  border: 1px solid rgba(240, 141, 154, 0.7);
+  z-index: 9;
+  width: max-content;
+  min-width: 184px;
+  max-width: min(248px, 78vw);
+  padding: 4px;
+  border: 1px solid rgba(214, 196, 155, 0.4);
+  border-radius: 3px;
+  background: linear-gradient(180deg, #1d252f, #0d1117);
+  box-shadow: 0 0 0 3px rgba(7, 9, 13, 0.6), 0 18px 40px rgba(0, 0, 0, 0.62);
+  color: var(--vellum);
+  text-align: left;
+}
+.manage-menu:focus {
+  outline: none;
+}
+.manage-menu[data-side='below'] {
+  top: calc(100% + 8px);
+}
+.manage-menu[data-side='above'] {
+  bottom: calc(100% + 8px);
+}
+.manage-menu[data-align='start'] {
+  left: 0;
+}
+.manage-menu[data-align='end'] {
+  right: 0;
+}
+.manage-menu[data-align='center'] {
+  left: 50%;
+  translate: -50% 0;
+}
+.manage-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 4px;
+  padding: 7px 10px 9px;
+  border-bottom: 1px solid rgba(178, 184, 186, 0.18);
+}
+.manage-menu-head strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.manage-menu-head b {
+  color: var(--gilt-bright);
+  font-variant-numeric: tabular-nums;
+}
+.manage-menu-head span {
+  flex: none;
+  color: var(--vellum-dim);
+  font-size: 0.72rem;
+}
+.manage-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-radius: 2px;
+  font-size: 0.9rem;
+  text-align: left;
+  transition: background 0.15s, color 0.15s;
+}
+.manage-menu-item:is(:hover, :focus-visible):not(:disabled) {
+  background: rgba(184, 158, 114, 0.16);
+}
+.manage-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+.manage-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.manage-menu-item.is-danger {
   color: var(--ruby-soft);
-  line-height: 1;
-  font-size: 1rem;
-  opacity: 0;
-  transition: opacity 0.2s;
 }
-.seat:hover .seat-kick,
-.seat-kick:focus-visible {
-  opacity: 1;
+.manage-menu-item.is-danger:is(:hover, :focus-visible) {
+  background: rgba(143, 88, 99, 0.26);
 }
-@media (hover: none) {
-  .seat-kick {
-    opacity: 0.85;
-  }
+.manage-menu-icon {
+  display: grid;
+  flex: none;
+  color: var(--gilt);
+  font-size: 1.1rem;
+}
+.manage-menu-item.is-danger .manage-menu-icon {
+  color: inherit;
+}
+.manage-menu-text {
+  display: grid;
+  line-height: 1.3;
+}
+.manage-menu-text small {
+  color: var(--vellum-dim);
+  font-size: 0.72rem;
 }
 
 /* 大厅 */
@@ -841,4 +949,257 @@
   .lobby-center-kicker { font-size: 0.58rem; }
   .lobby-targeted .lobby-count { font-size: 3rem; }
   .lobby-targeted .lobby-center p { font-size: 0.76rem; }
+}
+
+/* 大厅：圆桌和它下面的观战席叠成一列 */
+.lobby-stage {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.bench {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  min-height: 60px;
+  padding: 10px 16px;
+  border: 1px solid rgba(185, 191, 194, 0.22);
+  border-left: 2px solid rgba(184, 158, 114, 0.5);
+  background: linear-gradient(90deg, rgba(26, 35, 45, 0.82), rgba(9, 12, 17, 0.94));
+}
+.bench-head {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 9px;
+}
+.bench-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--gilt-bright);
+  font-size: 1.05rem;
+  letter-spacing: 0.06em;
+}
+.bench-head h2 svg {
+  font-size: 1.05em;
+}
+.bench-count {
+  color: var(--vellum-dim);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.bench-count b {
+  color: var(--vellum);
+  font-weight: 700;
+}
+.bench-list {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bench-empty {
+  flex: 1 1 220px;
+  color: var(--vellum-dim);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.bench-action {
+  flex: none;
+  margin-left: auto;
+}
+.bench-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(184, 178, 160, 0.24);
+  border-radius: 2px;
+  background: rgba(8, 11, 16, 0.86);
+  color: var(--vellum);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+.bench-chip.is-me {
+  border-color: rgba(214, 196, 155, 0.72);
+}
+.bench-chip .seat-you {
+  margin-left: 0;
+}
+.bench-chip small,
+.bench-rows small {
+  color: var(--vellum-dim);
+  font-size: 0.72rem;
+}
+.bench-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bench-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #a5b9a3;
+}
+.is-offline > .bench-dot {
+  background: #5d6166;
+}
+.is-offline > .bench-name {
+  color: var(--vellum-dim);
+}
+.bench-chip-button {
+  transition: border-color 0.2s, background 0.2s;
+}
+.bench-chip-button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--gilt-bright);
+  background: rgba(184, 158, 114, 0.12);
+}
+.bench-caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border: 4px solid transparent;
+  border-top-color: var(--vellum-dim);
+  border-bottom-width: 0;
+}
+.lobby-waiting strong {
+  color: var(--gilt-bright);
+  font-weight: 600;
+}
+
+/* 对局顶栏：离开按钮旁的观战标记，点开是观战席名单 */
+.room-bar-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.watch-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(184, 178, 160, 0.3);
+  border-radius: 999px;
+  background: rgba(8, 11, 16, 0.5);
+  color: var(--vellum-dim);
+  font-size: 0.8rem;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 0.2s, color 0.2s;
+}
+.watch-chip svg {
+  font-size: 1.15em;
+}
+.watch-chip b {
+  color: var(--vellum);
+  font-variant-numeric: tabular-nums;
+}
+.watch-chip em {
+  font-style: normal;
+}
+.watch-chip:is(:hover, :focus-visible) {
+  border-color: var(--gilt-bright);
+  color: var(--vellum);
+}
+.watch-chip.is-me {
+  border-color: rgba(214, 196, 155, 0.6);
+  background: rgba(184, 158, 114, 0.14);
+  color: var(--gilt-bright);
+}
+.drawer-head h2 small {
+  margin-left: 6px;
+  color: var(--vellum-dim);
+  font-family: var(--font-body);
+  font-size: 0.48em;
+  font-variant-numeric: tabular-nums;
+}
+.bench-sheet-note {
+  margin-bottom: 12px;
+  color: var(--vellum-dim);
+  font-size: 0.88rem;
+}
+.bench-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bench-rows li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(178, 184, 186, 0.16);
+}
+.bench-row-remove {
+  margin-left: auto;
+  --btn-fg: var(--ruby-soft);
+  --btn-bg: rgba(143, 88, 99, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(193, 142, 149, 0.4);
+}
+
+/* 入口：加入和只观战并排 */
+.gate-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+.gate-hint {
+  color: var(--vellum-dim);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .bench {
+    width: min(100%, 800px);
+    justify-self: center;
+  }
+}
+@media (max-width: 767px) {
+  .bench {
+    width: min(100%, 520px);
+    padding: 10px 12px;
+  }
+  /* 标题和按钮占第一行，名牌另起一行 */
+  .bench-list,
+  .bench-empty {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+/* 富饶之城、琉璃工坊的手机顶栏已经排满，观战的人只留眼睛和人数（底部提示条写着「你正在旁观这一局」） */
+@media (max-width: 480px) {
+  :is(.ct-board, .gw-board) .watch-chip em {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seat-manageable .seat-avatar,
+  .manage-menu-item,
+  .bench-chip-button,
+  .watch-chip {
+    transition: none;
+  }
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { RoomSnapshot } from '@tabletop/shared';
 import { net } from '../../net/client';
+import { RoomLead } from '../../ui/Spectators';
 
 export function PartyTable({ room, name, theme, children }: {
   room: RoomSnapshot;
@@ -11,7 +12,7 @@ export function PartyTable({ room, name, theme, children }: {
   return (
     <main className={`party-table party-${theme}`}>
       <header className="room-bar party-room-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>离开房间</button>
+        <RoomLead room={room} leaveLabel="离开房间" />
         <div className="room-code"><span>房间号</span><strong>{room.code}</strong></div>
       </header>
       <div className="party-content">

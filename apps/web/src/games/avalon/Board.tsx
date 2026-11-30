@@ -16,6 +16,7 @@ import { notebookStorageKey, readNotebook, saveNotebook } from './notebookData';
 import { SpeechDesk } from './SpeechDesk';
 import { SpeechLog } from './SpeechLog';
 import { ManualSpeechTimer } from './ManualSpeechTimer';
+import { RoomLead } from '../../ui/Spectators';
 
 type View = Avalon.AvalonView;
 
@@ -284,9 +285,7 @@ function AvalonBoardSession({ room }: { room: RoomSnapshot }) {
     <main ref={boardRef} className={`board av-board${textMode ? ' av-text-board' : ''}${showEndScreen ? ' board-ended' : ''}${pigTheme ? ' ct-pig-theme' : ''}`}
       data-compact-pane={textMode ? compactPane : undefined}>
       <header className="room-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>
-          离开
-        </button>
+        <RoomLead room={room} />
         <div className="room-code">
           <span>房间号</span>
           <strong>{room.code}</strong>

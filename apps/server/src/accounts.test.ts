@@ -124,11 +124,15 @@ test('房间：登录后换一台设备，回到已经开始的对局里原来�
   assert.ok(resumed.view, '能看到自己视角的对局');
   assert.equal(phone.last('error'), undefined);
 
-  // 别人（另一个游客）进不了已经开始的对局
+  // 别人（另一个游客）拿不到已经开始的对局里的座位，只能坐观战席、看公开视角
   const stranger = connection(null);
   send(stranger.conn, { type: 'hello', clientId: 'stranger-guest-client-id' });
   send(stranger.conn, { type: 'join_room', code: room.code, name: '路人' });
-  assert.match(stranger.last('error')!.message, /已经开始/);
+  assert.match(stranger.last('notice')!.message, /已经开始/);
+  const watched = stranger.last('room')!.room;
+  assert.deepEqual(watched.spectators.map((s) => s.name), ['路人']);
+  assert.equal(watched.players.some((p) => p.id === watched.you), false);
+  assert.equal((watched.view as { me: unknown }).me, null);
 
   // 两台设备同时开着：后打开的接管座位，先前那台收到提示
   const tablet = connection(account);

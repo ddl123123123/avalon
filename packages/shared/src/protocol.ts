@@ -13,12 +13,22 @@ export interface RoomPlayer {
   seatIndex: number;
 }
 
+/** 观战席上的人：看得到公开的牌面，不占座位，也不能行动。 */
+export interface RoomSpectator {
+  id: PlayerId;
+  name: string;
+  connected: boolean;
+}
+
 export interface RoomSnapshot {
   code: string;
   gameId: string;
+  /** 房主的玩家 id；座位上暂时没有真人时为空串。 */
   hostId: PlayerId;
   /** 座位顺序 */
   players: RoomPlayer[];
+  /** 观战席，按入席先后排列，最多 MAX_SPECTATORS 人。 */
+  spectators: RoomSpectator[];
   status: RoomStatus;
   options: unknown;
   /** 房主指定的开局人数；未使用固定人数的桌游为 null。 */
@@ -74,15 +84,23 @@ export type ClientMessage =
    */
   | { type: 'hello'; clientId: string; guest?: boolean }
   | { type: 'create_room'; name: string; gameId: string; options?: unknown }
-  | { type: 'join_room'; code: string; name: string }
+  /**
+   * spectate 为 true 时直接进观战席。不带时优先入座；
+   * 座位满了或对局已经开始，就改坐观战席。
+   */
+  | { type: 'join_room'; code: string; name: string; spectate?: boolean }
   | { type: 'leave_room' }
+  /** 大厅里换座位；观战席上的人用它入座。 */
   | { type: 'choose_seat'; seatIndex: number }
+  /** 大厅里从座位退到观战席。带 playerId 时是房主把那位玩家请到观战席。 */
+  | { type: 'spectate'; playerId?: PlayerId }
   /** options 是增量：只包含要修改的那几项 */
   | { type: 'set_options'; options: unknown }
   | { type: 'set_player_count'; playerCount: number }
   | { type: 'add_bot' }
   | { type: 'set_avalon_bot_model'; playerId: PlayerId; profile: string | null }
   | { type: 'set_avalon_bot_models'; profile: string | null }
+  /** 房主请人离开：座位上的人只能在大厅里请走，观战席上的人随时可以。 */
   | { type: 'kick'; playerId: PlayerId }
   | { type: 'start_game' }
   | { type: 'game_action'; action: unknown }
@@ -111,7 +129,11 @@ export type ServerMessage =
   | { type: 'avalon_assistant_result'; requestId: string; content: string; privateAnalysis?: string }
   | { type: 'avalon_assistant_error'; requestId: string; message: string }
   | { type: 'left'; reason: string | null }
+  /** 不是出错，只是要告诉这位玩家一声（比如被安排到了观战席） */
+  | { type: 'notice'; message: string }
   | { type: 'error'; message: string };
 
 export const NAME_MAX_LENGTH = 12;
+/** 每个房间观战席的人数上限 */
+export const MAX_SPECTATORS = 5;
 export const GAME_MESSAGE_BYTES = 64 * 1024;

@@ -1,7 +1,7 @@
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useState } from 'react';
 import type { RoomPlayer, RoomSnapshot } from '@tabletop/shared';
-import { Avalon, Citadels, getGame } from '@tabletop/shared';
+import { Avalon, Citadels, MAX_SPECTATORS, getGame } from '@tabletop/shared';
 import { TableSurface } from '../art/glass';
 import { useAvalonCardStyle } from '../games/avalon/cardLibrary';
 import { AvalonBotSettings } from '../games/avalon/BotSettings';
@@ -10,7 +10,9 @@ import { useCitadelsPigTheme } from '../games/citadels/cardStyle';
 import type { GameClient } from '../games/registry';
 import { net } from '../net/client';
 import { roomUrl } from '../net/route';
+import { ExitIcon, EyeIcon, ManageMenu, type ManageAction } from '../ui/ManageMenu';
 import { RoundTable } from '../ui/RoundTable';
+import { SpectatorBench, isSpectating } from '../ui/Spectators';
 
 type Seat = RoomPlayer | null;
 
@@ -21,6 +23,10 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
   const isAvalon = room.gameId === Avalon.avalon.id;
   const pigTheme = isAvalon ? avalonPig : room.gameId === Citadels.citadels.id && citadelsPig;
   const isHost = room.hostId === room.you;
+  const spectating = isSpectating(room);
+  const benchFull = (room.spectators?.length ?? 0) >= MAX_SPECTATORS;
+  /** 房主正在管理哪个座位（点开了谁的菜单） */
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [showCardLibrary, setShowCardLibrary] = useState(false);
   const count = room.players.length;
@@ -32,6 +38,28 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
   const seats: Seat[] = Array.from({ length: capacity }, (_, seatIndex) => room.players.find((p) => p.seatIndex === seatIndex) ?? null);
   const meIndex = room.players.find((p) => p.id === room.you)?.seatIndex ?? 0;
   const host = room.players.find((p) => p.id === room.hostId);
+  const freeSeats = capacity - count;
+  // 菜单朝桌子里面开：下半圈的座位往上弹，靠左右两边的座位往里收，不会伸出屏幕
+  const menuPlacement = (seatIndex: number) => {
+    const angle = ((90 + ((seatIndex - meIndex + capacity) % capacity) * (360 / capacity)) * Math.PI) / 180;
+    const x = Math.cos(angle);
+    return {
+      side: Math.sin(angle) > 0.2 ? 'above' : 'below',
+      align: x < -0.25 ? 'start' : x > 0.25 ? 'end' : 'center',
+    } as const;
+  };
+  const seatActions = (seat: RoomPlayer): ManageAction[] => seat.isBot
+    ? [{ label: '移除机器人', icon: <ExitIcon />, tone: 'danger', onSelect: () => net.kick(seat.id) }]
+    : [
+        {
+          label: '请到观战席',
+          icon: <EyeIcon />,
+          hint: benchFull ? '观战席已满' : '让出座位，留在房间里看',
+          disabled: benchFull,
+          onSelect: () => net.spectate(seat.id),
+        },
+        { label: '请出房间', icon: <ExitIcon />, tone: 'danger', onSelect: () => net.kick(seat.id) },
+      ];
   const showTitleInHeader = Boolean(game.LobbyCardStyles);
   const addBotButton = isHost && def.botAction && (
     <button type="button" className="btn btn-ghost btn-small" disabled={count >= capacity} onClick={net.addBot}>
@@ -101,6 +129,7 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
       </header>
 
       <div className="lobby-body">
+        <div className="lobby-stage">
         <RoundTable
           className="lobby-table"
           seats={seats}
@@ -115,34 +144,59 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
                 <small> / {capacity}</small>
               </div>
               <p>{count < required ? `还差 ${required - count} 人开局` : '人齐了，可以开局'}</p>
-              <small className="lobby-seat-hint">点击空位选择座位</small>
+              <small className="lobby-seat-hint">
+                {spectating ? (freeSeats > 0 ? '点空位入座' : '座位已满，先看着')
+                  : isHost ? '点座位管理或换座' : '点击空位选择座位'}
+              </small>
             </div>
           }
-          renderSeat={(seat, seatIndex) =>
-            seat ? (
-              <motion.div
-                className={`seat ${seat.connected ? '' : 'seat-offline'} ${seat.id === room.you ? 'seat-me' : ''}`}
-                initial={{ opacity: 0, scale: 0.6, y: 12 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-              >
-                <div className="seat-avatar" role="img" aria-label={`${seatIndex + 1} 号玩家`}>
-                  <span className="seat-avatar-number">{seatIndex + 1}</span>
+          renderSeat={(seat, seatIndex) => {
+            if (seat) {
+              const mine = seat.id === room.you;
+              const note = seat.id === room.hostId ? '房主' : seat.isBot ? '机器人' : seat.connected ? '' : '掉线了';
+              const tone = `seat ${seat.connected ? '' : 'seat-offline'} ${mine ? 'seat-me' : ''}`;
+              const entrance = {
+                initial: { opacity: 0, scale: 0.6, y: 12 },
+                animate: { opacity: 1, scale: 1, y: 0 },
+                transition: { type: 'spring', stiffness: 260, damping: 20 },
+              } as const;
+              const face = (
+                <>
+                  <div className="seat-avatar" role="img" aria-label={`${seatIndex + 1} 号玩家`}>
+                    <span className="seat-avatar-number">{seatIndex + 1}</span>
+                  </div>
+                  <div className="seat-name">
+                    {seat.name}
+                    {mine && <span className="seat-you">你</span>}
+                  </div>
+                  <div className="seat-note">{note}</div>
+                </>
+              );
+              // 别人的座位对房主来说是一个按钮：点开就地弹出管理菜单
+              if (!isHost || mine) return <motion.div className={tone} {...entrance}>{face}</motion.div>;
+              const open = menuFor === seat.id;
+              return (
+                <div className="manage-anchor">
+                  <motion.button type="button" className={`${tone} seat-manageable`} aria-haspopup="menu" aria-expanded={open}
+                    aria-label={`管理 ${seatIndex + 1} 号座位的 ${seat.name}`} onClick={() => setMenuFor(open ? null : seat.id)} {...entrance}>
+                    {face}
+                  </motion.button>
+                  <AnimatePresence>
+                    {open && (
+                      <ManageMenu
+                        label={`管理 ${seat.name}`}
+                        heading={<><b>{seatIndex + 1}</b> 号 · {seat.name}</>}
+                        tag={note || undefined}
+                        {...menuPlacement(seatIndex)}
+                        actions={seatActions(seat)}
+                        onClose={() => setMenuFor(null)}
+                      />
+                    )}
+                  </AnimatePresence>
                 </div>
-                <div className="seat-name">
-                  {seat.name}
-                  {seat.id === room.you && <span className="seat-you">你</span>}
-                </div>
-                <div className="seat-note">
-                  {seat.id === room.hostId ? '房主' : seat.isBot ? '机器人' : seat.connected ? '' : '掉线了'}
-                </div>
-                {isHost && seat.id !== room.you && (
-                  <button type="button" className="seat-kick" onClick={() => net.kick(seat.id)} aria-label={`请 ${seat.name} 离开`}>
-                    ×
-                  </button>
-                )}
-              </motion.div>
-            ) : (
+              );
+            }
+            return (
               <motion.button
                 type="button"
                 className="seat seat-empty seat-open"
@@ -157,9 +211,11 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
                 </div>
                 <div className="seat-name">空位</div>
               </motion.button>
-            )
-          }
+            );
+          }}
         />
+        <SpectatorBench room={room} />
+        </div>
 
         <aside className="panel lobby-side">
           {game.LobbyCardStyles ? <game.LobbyCardStyles /> : gameHeading}
@@ -201,7 +257,11 @@ export function Lobby({ room, game }: { room: RoomSnapshot; game: GameClient }) 
                 {!isAvalon && addBotButton}
               </>
             ) : (
-              <p className="lobby-waiting">等 {host?.name ?? '房主'} 开始游戏</p>
+              <p className="lobby-waiting">
+                {spectating && <strong>你在观战席。</strong>}
+                {host ? `等 ${host.name} 开始游戏` : '房主离开了，先入座的人接手房主'}
+                {spectating && host && freeSeats > 0 && '，想上桌就点一个空位'}
+              </p>
             )}
           </div>
         </aside>

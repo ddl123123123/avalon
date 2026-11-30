@@ -3,6 +3,7 @@ import { SevenSins, type RoomSnapshot } from '@tabletop/shared';
 import council from '../../assets/seven-sins-council.jpg';
 import { net } from '../../net/client';
 import type { GameClient } from '../registry';
+import { RoomLead, isSpectating } from '../../ui/Spectators';
 
 const { sevenSins, SCENES, SINS, CARDS, DECREES, DECREE_INFO, MAX_SPEECH_LENGTH } = SevenSins;
 type Sin = SevenSins.Sin;
@@ -121,7 +122,7 @@ function RoundLog({ result, nameOf }: {
   );
 }
 
-function Debate({ view, ready, nameOf }: { view: View; ready: boolean; nameOf: (id: string) => string }) {
+function Debate({ view, ready, watching, nameOf }: { view: View; ready: boolean; watching: boolean; nameOf: (id: string) => string }) {
   const [draft, setDraft] = useState('');
   return (
     <>
@@ -132,7 +133,7 @@ function Debate({ view, ready, nameOf }: { view: View; ready: boolean; nameOf: (
           <li key={entry.player}><strong>{nameOf(entry.player)}</strong><p>{entry.text}</p></li>
         ))}
       </ul>
-      {ready ? <p role="status">等待其他玩家结束发言。</p> : (
+      {watching ? <p role="status">你在观战席，等玩家结束发言。</p> : ready ? <p role="status">等待其他玩家结束发言。</p> : (
         <form className="sins-debate" onSubmit={(event) => {
           event.preventDefault();
           net.act({ type: 'speak', text: draft, round: view.round });
@@ -162,6 +163,7 @@ function Match({ room }: { room: RoomSnapshot }) {
     return player ? `${player.seatIndex + 1} 号 · ${player.name}` : '未知座位';
   };
   const ready = view.ready.includes(room.you);
+  const watching = isSpectating(room);
   const canFill = isHost && (view.phase === 'debate' || view.phase === 'cards') &&
     room.players.some((player) => !player.connected && !view.ready.includes(player.id));
   const latest = view.phase === 'recap' || view.phase === 'ended' ? view.history.at(-1) : undefined;
@@ -170,7 +172,7 @@ function Match({ room }: { room: RoomSnapshot }) {
   return (
     <main className="sins-room" style={sinStyle(sceneId)}>
       <header className="room-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>离开</button>
+        <RoomLead room={room} />
         <h1>七宗罪</h1>
         <div className="room-code"><span>房间号</span><strong>{room.code}</strong></div>
       </header>
@@ -188,11 +190,12 @@ function Match({ room }: { room: RoomSnapshot }) {
             </section>
           )}
           <section className="sins-panel sins-stage">
-            {view.phase === 'debate' && <Debate key={view.round} view={view} ready={ready} nameOf={nameOf} />}
+            {view.phase === 'debate' && <Debate key={view.round} view={view} ready={ready} watching={watching} nameOf={nameOf} />}
             {view.phase === 'cards' && (
               <>
                 <h3>暗中出牌</h3>
-                {ready ? <p role="status">已封存，等待其他玩家出牌。</p> : <PlayForm key={view.round} view={view} />}
+                {watching ? <p role="status">你在观战席，玩家正在暗中出牌。</p>
+                  : ready ? <p role="status">已封存，等待其他玩家出牌。</p> : <PlayForm key={view.round} view={view} />}
                 {view.speeches.some((entry) => entry.text) && <details>
                   <summary>回看本幕发言</summary>
                   <ul className="sins-speeches">{view.speeches.filter((entry) => entry.text).map((entry) => <li key={entry.player}><strong>{nameOf(entry.player)}</strong><p>{entry.text}</p></li>)}</ul>

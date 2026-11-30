@@ -3,6 +3,7 @@ import { NinjaNight, type RoomSnapshot } from '@tabletop/shared';
 import { net } from '../../net/client';
 import type { GameClient } from '../registry';
 import { NinjaCardArt, NinjaCardStyles, NinjaIdentityCard, ninjaFactions as factionNames, useNinjaCardStyle } from './NinjaCards';
+import { isSpectating } from '../../ui/Spectators';
 import { PartyTable } from './PartyTable';
 
 const { ninjaNight, NIGHT_LIMIT, REQUIRED_MERIT, QUEEN_CHANCE, shadowCount, professions, professionIds, sites, siteOrder } = NinjaNight;
@@ -118,6 +119,7 @@ function NinjaBoard({ room }: { room: RoomSnapshot }) {
   const view = room.view as View;
   const cardStyle = useNinjaCardStyle();
   const isHost = room.hostId === room.you;
+  const watching = isSpectating(room);
   const actionable = view.phase === 'draft' || view.phase === 'night';
   const canSkip = isHost && view.waiting.length > 0 &&
     view.waiting.every((id) => !room.players.find((player) => player.id === id)?.connected);
@@ -136,6 +138,8 @@ function NinjaBoard({ room }: { room: RoomSnapshot }) {
           <p>{queenHolder ? `${queenHolder.name}亮出皇后牌，持牌者所在阵营直接获胜。`
             : final.rank ? `比到 ${final.rank} 号位阶时，只有获胜方有人列席。`
               : '逐级比较后，双方没有出现仅一方有人列席的位阶。'}</p>
+        ) : watching ? (
+          <p className="ninja-notice">你在观战席，看得到每夜公开的战报，看不到任何人的身份。</p>
         ) : (
           <p className="ninja-notice">我的功牌 {view.merit} 枚 · {view.merit >= REQUIRED_MERIT
             ? '已取得列席资格' : `再拿 ${REQUIRED_MERIT - view.merit} 枚即可列席`}</p>
@@ -168,8 +172,12 @@ function NinjaBoard({ room }: { room: RoomSnapshot }) {
 
       <section className="panel party-panel">
         <h2>{phases[view.phase]}</h2>
-        {view.phase === 'draft' && <DraftStep key={phaseKey} view={view} style={cardStyle} />}
-        {view.phase === 'night' && <NightStep key={phaseKey} view={view} />}
+        {view.phase === 'draft' && (watching
+          ? <p className="ninja-notice" role="status">玩家正在暗选这一夜的职业。</p>
+          : <DraftStep key={phaseKey} view={view} style={cardStyle} />)}
+        {view.phase === 'night' && (watching
+          ? <p className="ninja-notice" role="status">玩家正在决定去哪一处阵眼，全部提交后公开结算。</p>
+          : <NightStep key={phaseKey} view={view} />)}
         {(view.phase === 'dawn' || view.phase === 'ended') && last && (
           <>
             <SiteResults night={last} />

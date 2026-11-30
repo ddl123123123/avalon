@@ -10,6 +10,7 @@ import { Announcer, Track } from './Track';
 import { CharacterCard, CitadelsCardBack, Coin, DistrictCard } from './art';
 import { CitadelsCardStylePicker, useCitadelsPigTheme } from './cardStyle';
 import { describe, destroyCostOf, incomeOf } from './text';
+import { RoomLead } from '../../ui/Spectators';
 
 type View = Citadels.CitadelsView;
 type CharacterId = Citadels.CharacterId;
@@ -59,9 +60,7 @@ export function CitadelsBoard({ room }: { room: RoomSnapshot }) {
     return (
       <main className={`board board-ended${themeClass}`}>
         <header className="room-bar">
-          <button type="button" className="link" onClick={net.leaveRoom}>
-            离开
-          </button>
+          <RoomLead room={room} />
           <div className="room-code">
             <span>房间号</span>
             <strong>{room.code}</strong>
@@ -336,9 +335,7 @@ export function CitadelsBoard({ room }: { room: RoomSnapshot }) {
   return (
     <main className={`board ct-board${themeClass}`}>
       <header className="room-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>
-          离开
-        </button>
+        <RoomLead room={room} />
         <div className="room-code">
           <span>房间号</span>
           <strong>{room.code}</strong>

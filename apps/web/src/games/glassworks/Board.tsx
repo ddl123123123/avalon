@@ -9,6 +9,7 @@ import { Ticker } from '../../ui/Ticker';
 import { ResponsiveSheet } from '../../ui/ResponsiveSheet';
 import { CommissionTile, Flame, GlassworksCardStyleContext, KilnMark, PanelBack, PanelCard, Shard, type GlassworksCardStyle } from './art';
 import { describe, heatTarget, listPieces, scoreParts, toneOf } from './text';
+import { RoomLead } from '../../ui/Spectators';
 
 type View = Glassworks.GlassworksView;
 type Seat = Glassworks.GlassworksSeat;
@@ -421,9 +422,7 @@ function GlassworksMatch({ room, cardStyle, onCardStyleChange }: {
   return (
     <main className="board gw-board">
       <header className="room-bar gw-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>
-          离开
-        </button>
+        <RoomLead room={room} />
         <div className="room-code">
           <span>房间号</span>
           <strong>{room.code}</strong>
@@ -834,9 +833,7 @@ function EndScreen({ room, view }: { room: RoomSnapshot; view: View }) {
   return (
     <main className="board board-ended">
       <header className="room-bar">
-        <button type="button" className="link" onClick={net.leaveRoom}>
-          离开
-        </button>
+        <RoomLead room={room} />
         <div className="room-code">
           <span>房间号</span>
           <strong>{room.code}</strong>

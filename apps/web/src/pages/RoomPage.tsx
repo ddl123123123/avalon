@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { NAME_MAX_LENGTH } from '@tabletop/shared';
+import { MAX_SPECTATORS, NAME_MAX_LENGTH } from '@tabletop/shared';
 import { GAME_CLIENTS } from '../games/registry';
 import { openAccountSheet } from '../net/account';
 import { getName, net, notify, useNet } from '../net/client';
@@ -30,11 +30,14 @@ export function RoomPage({ code }: { code: string }) {
 
   if (joining || link === 'connecting') return <Gate title={`正在进入房间 ${code}…`} />;
 
+  const join = (spectate: boolean) => {
+    if (account) return net.joinRoom(code, account.displayName, spectate);
+    if (!name.trim()) return notify('先起个名字，同桌的人要靠它认出你');
+    net.joinRoom(code, name.trim(), spectate);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (account) return net.joinRoom(code, account.displayName);
-    if (!name.trim()) return notify('先起个名字，同桌的人要靠它认出你');
-    net.joinRoom(code, name.trim());
+    join(false);
   };
 
   return (
@@ -53,9 +56,15 @@ export function RoomPage({ code }: { code: string }) {
             autoFocus
           />
         </label>}
-        <button type="submit" className="btn btn-primary">
-          加入房间
-        </button>
+        <div className="gate-actions">
+          <button type="submit" className="btn btn-primary">
+            加入房间
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => join(true)}>
+            只观战
+          </button>
+        </div>
+        <p className="gate-hint">座位满了或对局已经开始时，会先安排你坐观战席（最多 {MAX_SPECTATORS} 人）。</p>
       </form>
       {!account && (
         <p className="gate-account">

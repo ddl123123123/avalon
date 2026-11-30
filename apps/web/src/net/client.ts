@@ -218,6 +218,9 @@ function connect() {
         if (msg.reason) notify(msg.reason);
         break;
       }
+      case 'notice':
+        notify(msg.message);
+        break;
       case 'error':
         // 进房失败（房间不存在、已开局……）：放弃这次意图，回到未入房状态
         if (state.joining) {
@@ -276,17 +279,21 @@ export const net = {
     if (!state.account) setName(name);
     raw({ type: 'create_room', name, gameId, options });
   },
-  joinRoom(code: string, name: string) {
+  /** spectate 为 true 时直接进观战席；否则有空位就入座，没有就由服务器安排到观战席 */
+  joinRoom(code: string, name: string, spectate = false) {
     if (!state.account) setName(name);
+    // 断线重连时不用再带 spectate：服务器记得这个人在座位上还是在观战席
     intent = { code, name };
     set({ joining: code });
-    raw({ type: 'join_room', code, name });
+    raw({ type: 'join_room', code, name, ...(spectate ? { spectate } : {}) });
   },
   leaveRoom() {
     intent = null;
     raw({ type: 'leave_room' });
   },
   chooseSeat: (seatIndex: number) => raw({ type: 'choose_seat', seatIndex }),
+  /** 大厅里退到观战席；带 playerId 是房主把那位玩家请过去 */
+  spectate: (playerId?: string) => raw({ type: 'spectate', ...(playerId ? { playerId } : {}) }),
   setOptions: (options: unknown) => raw({ type: 'set_options', options }),
   setPlayerCount: (playerCount: number) => raw({ type: 'set_player_count', playerCount }),
   addBot: () => raw({ type: 'add_bot' }),
